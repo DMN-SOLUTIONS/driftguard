@@ -155,11 +155,18 @@ class SentinelAgent:
         # Step 2: Get continuous anomaly scores
         scores = self.detector.score_samples(readings)
 
-        # Step 3: Build events for anomalous readings
+        # Step 3: Build events for anomalous readings (cap at 50 most severe)
         events: list[AnomalyEvent] = []
         anomaly_indices = np.where(predictions == -1)[0]
 
-        for idx in anomaly_indices:
+        # Sort by score (most anomalous first) and cap
+        MAX_EVENTS = 50
+        if len(anomaly_indices) > MAX_EVENTS:
+            sorted_indices = anomaly_indices[np.argsort(scores[anomaly_indices])][:MAX_EVENTS]
+        else:
+            sorted_indices = anomaly_indices
+
+        for idx in sorted_indices:
             score = float(scores[idx])
             severity = self.triager.compute_severity(score)
             confidence = self.triager.score_to_confidence(score)
@@ -180,16 +187,18 @@ class SentinelAgent:
 
             events.append(event)
 
-            # Log based on severity
-            self._log_detection(event, score)
+            # Log based on severity (only for first 5 to reduce noise)
+            if len(events) <= 5:
+                self._log_detection(event, score)
 
         # Summary logging
         severity_counts = self._count_severities(events)
         logger.info(
             "sentinel_analysis_complete",
             n_samples=len(readings),
-            n_anomalies=len(events),
-            anomaly_rate=round(len(events) / len(readings), 4),
+            total_anomalies_detected=len(anomaly_indices),
+            events_returned=len(events),
+            anomaly_rate=round(len(anomaly_indices) / len(readings), 4),
             severity_counts=severity_counts,
         )
 
@@ -255,9 +264,9 @@ class SentinelAgent:
     ) -> dict[str, float]:
         """Estimate per-sensor contribution to the anomaly score.
 
-        Uses a simple perturbation-based approach: for each sensor column,
-        compute how much the anomaly score changes when that sensor's value
-        is replaced by the column median.
+        Uses z-score deviation from column mean as a fast proxy for
+        feature importance — sensors with values far from their mean
+        contribute more to the anomaly.
 
         Args:
             df: Source DataFrame.
@@ -268,7 +277,6 @@ class SentinelAgent:
             Dictionary mapping sensor column names to contribution scores.
         """
         contributions: dict[str, float] = {}
-        base_score = float(all_scores[idx])
 
         available_sensors = [c for c in _SENSOR_COLUMNS if c in df.columns]
 
@@ -276,17 +284,12 @@ class SentinelAgent:
             return contributions
 
         for sensor in available_sensors:
-            # Create a perturbed copy with this sensor set to median
-            perturbed = df.iloc[[idx]].copy()
-            median_val = df[sensor].median()
-            perturbed[sensor] = median_val
-
-            try:
-                perturbed_score = float(self.detector.score_samples(perturbed)[0])
-                # Positive contribution means this sensor is driving the anomaly
-                contribution = perturbed_score - base_score
-                contributions[sensor] = round(contribution, 4)
-            except Exception:
+            col_mean = df[sensor].mean()
+            col_std = df[sensor].std()
+            if col_std > 0:
+                z = abs(float(df[sensor].iloc[idx]) - col_mean) / col_std
+                contributions[sensor] = round(z, 4)
+            else:
                 contributions[sensor] = 0.0
 
         return contributions

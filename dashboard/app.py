@@ -439,7 +439,53 @@ def get_sample_files() -> dict[str, Path]:
 
 render_header()
 
+# Show logo in sidebar
+import base64
+
+_logo_path = _PROJECT_ROOT / "assets" / "dmn_solutions_logo.png"
+if not _logo_path.exists():
+    _logo_path = Path("/app/assets/dmn_solutions_logo.png")
+if _logo_path.exists():
+    with open(_logo_path, "rb") as f:
+        _logo_b64 = base64.b64encode(f.read()).decode()
+    st.sidebar.markdown(
+        f'<div style="text-align:center;padding:0.5rem 0 1rem 0;">'
+        f'<a href="https://www.dmnsolutions.com.au/services" target="_blank">'
+        f'<img src="data:image/png;base64,{_logo_b64}" style="max-width:180px;cursor:pointer;"/>'
+        f'</a>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
 st.sidebar.markdown("### 🛡️ DriftGuard Control Panel")
+
+# Theme toggle
+if "dark_mode" not in st.session_state:
+    st.session_state["dark_mode"] = True
+
+dark_mode = st.sidebar.toggle("🌙 Dark Mode", value=st.session_state["dark_mode"], key="dark_mode_toggle")
+st.session_state["dark_mode"] = dark_mode
+
+# Inject light mode overrides if dark mode is off
+if not dark_mode:
+    st.markdown(
+        """
+        <style>
+        .stApp { background-color: #F8FAFC !important; color: #1E293B !important; }
+        .dg-header { background: linear-gradient(135deg, #F1F5F9 0%, #E2E8F0 100%) !important; border-color: #CBD5E1 !important; box-shadow: 0 4px 20px rgba(0,0,0,0.05) !important; }
+        .dg-header-title h1 { background: linear-gradient(90deg, #0369A1, #0EA5E9) !important; -webkit-background-clip: text !important; -webkit-text-fill-color: transparent !important; }
+        .dg-header-subtitle { color: #64748B !important; }
+        .dg-metric-card { background: #FFFFFF !important; border-color: #E2E8F0 !important; box-shadow: 0 2px 10px rgba(0,0,0,0.05) !important; }
+        .dg-metric-title { color: #64748B !important; }
+        .dg-metric-value { color: #1E293B !important; }
+        .dg-metric-delta { color: #94A3B8 !important; }
+        .dg-section-title { color: #1E293B !important; border-color: #E2E8F0 !important; }
+        [data-testid="stSidebar"] { background: #F1F5F9 !important; border-right-color: #E2E8F0 !important; }
+        [data-testid="stSidebar"] .stButton > button { background: linear-gradient(135deg, #0EA5E9, #0284C7) !important; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 st.sidebar.markdown("---")
 
 # Data source selection
@@ -481,6 +527,49 @@ st.sidebar.markdown("---")
 
 # Run button
 run_pipeline = st.sidebar.button("🚀 Run Pipeline", use_container_width=True)
+
+# Live Activity Monitor in sidebar
+st.sidebar.markdown("---")
+st.sidebar.markdown("#### 📡 Activity Monitor")
+
+_sidebar_logs = logger.get_logs()
+if _sidebar_logs:
+    # Show last 10 log entries with color coding
+    _log_html_parts = []
+    _level_colors = {
+        "INFO": "#0EA5E9",
+        "SUCCESS": "#10B981",
+        "WARNING": "#F59E0B",
+        "ERROR": "#EF4444",
+    }
+    for entry in _sidebar_logs[-10:]:
+        _color = _level_colors.get(entry.level, "#94A3B8")
+        _icon = {"INFO": "ℹ️", "SUCCESS": "✅", "WARNING": "⚠️", "ERROR": "❌"}.get(entry.level, "•")
+        _time = entry.timestamp.split(" ")[-1] if " " in entry.timestamp else entry.timestamp
+        _log_html_parts.append(
+            f'<div style="padding:3px 0;border-bottom:1px solid #1E293B;font-size:0.72rem;line-height:1.4;">'
+            f'<span style="color:#64748B;">{_time}</span> '
+            f'{_icon} '
+            f'<span style="color:{_color};font-weight:600;">[{entry.agent}]</span> '
+            f'<span style="color:#CBD5E1;">{entry.message}</span>'
+            f'</div>'
+        )
+    _log_html = (
+        '<div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;'
+        'padding:8px;max-height:300px;overflow-y:auto;font-family:monospace;">'
+        + "".join(_log_html_parts)
+        + '</div>'
+    )
+    st.sidebar.markdown(_log_html, unsafe_allow_html=True)
+    st.sidebar.caption(f"📝 {len(_sidebar_logs)} entries total")
+else:
+    st.sidebar.markdown(
+        '<div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;'
+        'padding:16px;text-align:center;font-size:0.8rem;color:#64748B;">'
+        'No activity yet. Click <b>Run Pipeline</b> to begin.'
+        '</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -564,13 +653,22 @@ def execute_pipeline() -> None:
         logger.info("Sentinel", "Training anomaly detection model on baseline data...")
         st.session_state["pipeline_stage"] = 2
 
-        # Import and initialize orchestrator
-        os.environ.setdefault("DRIFTGUARD_CONFIDENCE_THRESHOLD", str(confidence_threshold))
-        from driftguard.shared.config import get_settings
+        # Import and initialize orchestrator (cached to avoid re-init on rerun)
+        import logging as _logging
+        # Suppress verbose debug logs from agents during pipeline run
+        _logging.getLogger("driftguard").setLevel(_logging.WARNING)
+
         from driftguard.orchestrator.orchestrator import DriftGuardOrchestrator
 
-        config = get_settings()
-        orchestrator = DriftGuardOrchestrator(config=config)
+        config_obj = type("Config", (), {
+            "data_path": "../input-data/3w_dataset",
+            "confidence_threshold": confidence_threshold,
+            "escalation_enabled": True,
+            "log_level": "WARNING",
+            "openai_api_key": None,
+        })()
+
+        orchestrator = DriftGuardOrchestrator(config=config_obj)
         orchestrator.train(train_data)
 
         logger.success("Sentinel", "Training complete — model ready")
@@ -581,7 +679,11 @@ def execute_pipeline() -> None:
         st.session_state["pipeline_stage"] = 3
 
         # Run async pipeline
-        ctx = asyncio.run(orchestrator.run_pipeline(analysis_data))
+        loop = asyncio.new_event_loop()
+        try:
+            ctx = loop.run_until_complete(orchestrator.run_pipeline(analysis_data))
+        finally:
+            loop.close()
 
         logger.success("Sentinel", f"Detection complete — {len(ctx.anomaly_events)} anomalies found")
         st.session_state["pipeline_stage"] = 4
@@ -608,8 +710,50 @@ def execute_pipeline() -> None:
 
         st.session_state["pipeline_stage"] = 5
 
-        # Store results
-        st.session_state["pipeline_results"] = ctx
+        # Store results as simplified dict (avoid Pydantic serialization crash)
+        results = {
+            "state": ctx.state.value,
+            "anomaly_events": [
+                {
+                    "severity": e.severity.value,
+                    "confidence": e.confidence,
+                    "anomaly_scores": e.anomaly_scores,
+                }
+                for e in ctx.anomaly_events
+            ],
+            "diagnoses": [
+                {
+                    "probable_cause": d.probable_cause,
+                    "confidence": d.confidence,
+                    "contributing_sensors": d.contributing_sensors,
+                    "recommended_urgency": d.recommended_urgency,
+                    "evidence": d.evidence[:3] if d.evidence else [],
+                }
+                for d in ctx.diagnoses
+            ],
+            "prescriptions": [
+                {
+                    "risk_level": p.risk_level,
+                    "requires_human_approval": p.requires_human_approval,
+                    "actions": [
+                        {"description": a.description, "priority": a.priority, "action_type": a.action_type.value}
+                        for a in p.actions[:5]
+                    ],
+                }
+                for p in ctx.prescriptions
+            ],
+            "compliance_alerts": [
+                {
+                    "metric": a.metric,
+                    "current_value": a.current_value,
+                    "threshold": a.threshold,
+                    "violation": a.violation,
+                }
+                for a in ctx.compliance_alerts
+            ],
+            "metadata": ctx.metadata,
+        }
+        st.session_state["pipeline_results"] = results
         progress_bar.progress(100, text="Pipeline complete!")
         logger.success("Orchestrator", "Pipeline execution complete")
 
@@ -620,8 +764,13 @@ def execute_pipeline() -> None:
                 logger.warning("Escalation", reason)
 
     except Exception as e:
+        import traceback
+        tb = traceback.format_exc()
         logger.error("System", f"Pipeline error: {str(e)}")
+        logger.error("System", f"Traceback: {tb.splitlines()[-2] if len(tb.splitlines()) > 1 else tb}")
         st.error(f"❌ Pipeline execution failed: {str(e)}")
+        with st.expander("🔍 Error Details", expanded=True):
+            st.code(tb, language="python")
         progress_bar.progress(100, text="Pipeline failed!")
 
     finally:
@@ -652,17 +801,17 @@ with tab_pipeline:
         st.markdown('<p class="dg-section-title">Results Summary</p>', unsafe_allow_html=True)
 
         # Metric cards row
-        n_anomalies = len(ctx.anomaly_events)
-        n_diagnoses = len(ctx.diagnoses)
-        n_prescriptions = len(ctx.prescriptions)
-        n_violations = sum(1 for a in ctx.compliance_alerts if a.violation)
+        n_anomalies = len(ctx["anomaly_events"])
+        n_diagnoses = len(ctx["diagnoses"])
+        n_prescriptions = len(ctx["prescriptions"])
+        n_violations = sum(1 for a in ctx["compliance_alerts"] if a["violation"])
         compliance_status = "⚠️ Violations" if n_violations > 0 else "✅ Compliant"
         compliance_color = "danger" if n_violations > 0 else "success"
 
         render_metric_row([
-            ("Anomalies Detected", n_anomalies, f"across {len(ctx.anomaly_events)} events", "accent"),
-            ("Diagnoses", n_diagnoses, f"{sum(1 for d in ctx.diagnoses if d.confidence > 0.7)} high-confidence", "primary"),
-            ("Prescriptions", n_prescriptions, f"{sum(1 for p in ctx.prescriptions if p.requires_human_approval)} need approval", "success"),
+            ("Anomalies Detected", n_anomalies, f"across {n_anomalies} events", "accent"),
+            ("Diagnoses", n_diagnoses, f"{sum(1 for d in ctx['diagnoses'] if d['confidence'] > 0.7)} high-confidence", "primary"),
+            ("Prescriptions", n_prescriptions, f"{sum(1 for p in ctx['prescriptions'] if p['requires_human_approval'])} need approval", "success"),
             ("Compliance", compliance_status, f"{n_violations} violation(s)", compliance_color),
         ])
 
@@ -670,32 +819,74 @@ with tab_pipeline:
 
         # Expandable agent results
         with st.expander("🔍 Sentinel Agent — Anomaly Detection", expanded=True):
-            if ctx.anomaly_events:
+            if ctx["anomaly_events"]:
                 col1, col2 = st.columns([2, 1])
                 with col1:
                     st.markdown("**Severity Distribution**")
-                    render_severity_chart(ctx.anomaly_events)
+                    # Count severities from dict
+                    sev_counts = {"NOISE": 0, "WATCH": 0, "ACT": 0, "CRITICAL": 0}
+                    for e in ctx["anomaly_events"]:
+                        sev = e["severity"]
+                        if sev in sev_counts:
+                            sev_counts[sev] += 1
+                    total = sum(sev_counts.values()) or 1
+                    severity_icons = {"NOISE": "⚪", "WATCH": "🔵", "ACT": "🟠", "CRITICAL": "🔴"}
+                    for sev, count in sev_counts.items():
+                        pct = count / total
+                        icon = severity_icons.get(sev, "•")
+                        c1, c2, c3 = st.columns([1, 4, 1])
+                        with c1:
+                            st.markdown(f"**{icon} {sev}**")
+                        with c2:
+                            st.progress(pct if pct > 0 else 0.0)
+                        with c3:
+                            st.markdown(f"**{count}**")
                 with col2:
                     st.markdown("**Summary**")
-                    critical = sum(1 for e in ctx.anomaly_events if e.severity.value == "CRITICAL")
-                    act = sum(1 for e in ctx.anomaly_events if e.severity.value == "ACT")
-                    watch = sum(1 for e in ctx.anomaly_events if e.severity.value == "WATCH")
-                    noise = sum(1 for e in ctx.anomaly_events if e.severity.value == "NOISE")
-                    st.metric("Critical", critical)
-                    st.metric("Act", act)
-                    st.metric("Watch", watch)
-                    st.metric("Noise", noise)
+                    st.metric("Critical", sev_counts.get("CRITICAL", 0))
+                    st.metric("Act", sev_counts.get("ACT", 0))
+                    st.metric("Watch", sev_counts.get("WATCH", 0))
+                    st.metric("Noise", sev_counts.get("NOISE", 0))
             else:
                 st.success("No anomalies detected in the analysis window.")
 
         with st.expander("🔬 Diagnostician Agent — Root Cause Analysis"):
-            render_diagnoses_table(ctx.diagnoses)
+            if ctx["diagnoses"]:
+                diag_data = []
+                for d in ctx["diagnoses"][:20]:
+                    diag_data.append({
+                        "Probable Cause": d["probable_cause"][:80],
+                        "Confidence": f"{d['confidence']:.1%}",
+                        "Key Sensors": ", ".join(d["contributing_sensors"][:3]),
+                        "Urgency": d["recommended_urgency"],
+                    })
+                st.dataframe(pd.DataFrame(diag_data), use_container_width=True, hide_index=True)
+            else:
+                st.info("No diagnoses produced.")
 
         with st.expander("💊 Prescriptor Agent — Remediation Actions"):
-            render_actions_table(ctx.prescriptions)
+            if ctx["prescriptions"]:
+                action_data = []
+                for p in ctx["prescriptions"][:10]:
+                    for a in p["actions"][:3]:
+                        action_data.append({
+                            "Action": a["description"][:60],
+                            "Priority": a["priority"],
+                            "Type": a["action_type"],
+                            "Risk": p["risk_level"],
+                            "Approval": "✅ Required" if p["requires_human_approval"] else "—",
+                        })
+                st.dataframe(pd.DataFrame(action_data), use_container_width=True, hide_index=True)
+            else:
+                st.info("No prescriptions generated.")
 
         with st.expander("📋 Compliance Agent — Regulatory Status"):
-            render_compliance_status(ctx.compliance_alerts)
+            if ctx["compliance_alerts"]:
+                for alert in ctx["compliance_alerts"]:
+                    status = "⚠️ VIOLATION" if alert["violation"] else "✅ COMPLIANT"
+                    st.markdown(f"**{status}** — {alert['metric']}: {alert['current_value']:.4f} (threshold: {alert['threshold']:.4f})")
+            else:
+                st.success("✅ No compliance alerts — all clear.")
 
     else:
         st.info(

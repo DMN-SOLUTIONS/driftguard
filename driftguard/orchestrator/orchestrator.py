@@ -210,8 +210,19 @@ class DriftGuardOrchestrator:
 
         logger.info("stage_diagnose_start", events_to_diagnose=len(events))
 
+        # Cap at top 50 events to prevent memory/performance issues
+        MAX_DIAGNOSES = 50
+        events_to_process = events[:MAX_DIAGNOSES]
+        if len(events) > MAX_DIAGNOSES:
+            logger.info(
+                "diagnosis_capped",
+                total_events=len(events),
+                processing=MAX_DIAGNOSES,
+                reason="Performance cap - processing most severe events",
+            )
+
         diagnoses = []
-        for event in events:
+        for event in events_to_process:
             try:
                 diagnosis = await asyncio.to_thread(
                     self.diagnostician.diagnose, event
@@ -328,12 +339,12 @@ class DriftGuardOrchestrator:
         escalation_reasons: list[str] = []
 
         # Check prescriptions requiring approval
-        for prescription in ctx.prescriptions:
-            if prescription.requires_human_approval:
-                escalation_needed = True
-                escalation_reasons.append(
-                    f"Prescription requires approval (risk: {prescription.risk_level})"
-                )
+        approval_count = sum(1 for p in ctx.prescriptions if p.requires_human_approval)
+        if approval_count > 0:
+            escalation_needed = True
+            escalation_reasons.append(
+                f"{approval_count} prescription(s) require human approval"
+            )
 
         # Check compliance violations
         violations = [a for a in ctx.compliance_alerts if a.violation]

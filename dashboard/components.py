@@ -140,7 +140,7 @@ def render_log_entry(entry: LogEntry) -> str:
 
 
 def render_log_panel(logs: list[LogEntry]) -> None:
-    """Render the full process log panel with auto-scroll.
+    """Render the full process log panel.
 
     Args:
         logs: List of all log entries to display.
@@ -149,19 +149,13 @@ def render_log_panel(logs: list[LogEntry]) -> None:
         st.info("No log entries yet. Run the pipeline to see activity.")
         return
 
-    log_html = "\n".join(render_log_entry(entry) for entry in logs)
-    st.markdown(
-        f"""
-        <div class="dg-log-container" id="dg-log-panel">
-            {log_html}
-        </div>
-        <script>
-            var logPanel = document.getElementById('dg-log-panel');
-            if (logPanel) logPanel.scrollTop = logPanel.scrollHeight;
-        </script>
-        """,
-        unsafe_allow_html=True,
-    )
+    # Use native st.code for reliable rendering
+    log_lines = []
+    for entry in logs:
+        level_icon = {"INFO": "ℹ️", "SUCCESS": "✅", "WARNING": "⚠️", "ERROR": "❌"}.get(entry.level.value, "•")
+        log_lines.append(f"[{entry.timestamp}] {level_icon} [{entry.agent:14s}] {entry.message}")
+
+    st.code("\n".join(log_lines), language=None)
 
 
 # =============================================================================
@@ -170,7 +164,7 @@ def render_log_panel(logs: list[LogEntry]) -> None:
 
 
 def render_pipeline_progress(current_stage: int, stages: Optional[list[tuple[str, str]]] = None) -> None:
-    """Render a visual pipeline progress tracker.
+    """Render a visual pipeline progress tracker using native Streamlit.
 
     Args:
         current_stage: Zero-based index of the current/completed stage.
@@ -181,39 +175,15 @@ def render_pipeline_progress(current_stage: int, stages: Optional[list[tuple[str
     if stages is None:
         stages = PIPELINE_STAGES
 
-    stage_html_parts = []
+    cols = st.columns(len(stages))
     for i, (icon, label) in enumerate(stages):
-        if i < current_stage:
-            status_class = "dg-stage-complete"
-            status_icon = "✅"
-        elif i == current_stage:
-            status_class = "dg-stage-active"
-            status_icon = "⏳"
-        else:
-            status_class = "dg-stage-pending"
-            status_icon = "⬜"
-
-        stage_html_parts.append(
-            f'<div class="dg-stage {status_class}">'
-            f'<div class="dg-stage-icon">{status_icon}</div>'
-            f'<div class="dg-stage-label">{icon} {label}</div>'
-            f'</div>'
-        )
-
-        # Add connector between stages
-        if i < len(stages) - 1:
-            connector_class = "dg-connector-active" if i < current_stage else "dg-connector-pending"
-            stage_html_parts.append(f'<div class="dg-stage-connector {connector_class}"></div>')
-
-    stages_html = "\n".join(stage_html_parts)
-    st.markdown(
-        f"""
-        <div class="dg-pipeline-tracker">
-            {stages_html}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+        with cols[i]:
+            if i < current_stage:
+                st.markdown(f"✅ **{icon} {label}**")
+            elif i == current_stage:
+                st.markdown(f"⏳ **{icon} {label}**")
+            else:
+                st.markdown(f"⬜ {icon} {label}")
 
 
 # =============================================================================
@@ -222,7 +192,7 @@ def render_pipeline_progress(current_stage: int, stages: Optional[list[tuple[str
 
 
 def render_severity_chart(events: list[Any]) -> None:
-    """Render a severity distribution bar chart.
+    """Render a severity distribution bar chart using native Streamlit components.
 
     Args:
         events: List of AnomalyEvent objects with .severity attribute.
@@ -237,32 +207,20 @@ def render_severity_chart(events: list[Any]) -> None:
         if sev in severity_counts:
             severity_counts[sev] += 1
 
-    df = pd.DataFrame(
-        {"Severity": list(severity_counts.keys()), "Count": list(severity_counts.values())}
-    )
+    total = sum(severity_counts.values()) or 1
 
-    severity_colors = {"NOISE": COLORS["muted"], "WATCH": COLORS["primary"], "ACT": COLORS["accent"], "CRITICAL": COLORS["danger"]}
+    severity_icons = {"NOISE": "⚪", "WATCH": "🔵", "ACT": "🟠", "CRITICAL": "🔴"}
 
-    # Build HTML bar chart
-    max_count = max(severity_counts.values()) if max(severity_counts.values()) > 0 else 1
-    bars_html = ""
     for sev, count in severity_counts.items():
-        pct = (count / max_count) * 100
-        color = severity_colors.get(sev, COLORS["muted"])
-        bars_html += f"""
-        <div class="dg-bar-row">
-            <span class="dg-bar-label">{sev}</span>
-            <div class="dg-bar-track">
-                <div class="dg-bar-fill" style="width:{pct}%; background:{color};"></div>
-            </div>
-            <span class="dg-bar-count">{count}</span>
-        </div>
-        """
-
-    st.markdown(
-        f'<div class="dg-chart-container">{bars_html}</div>',
-        unsafe_allow_html=True,
-    )
+        pct = count / total
+        icon = severity_icons.get(sev, "•")
+        col1, col2, col3 = st.columns([1, 4, 1])
+        with col1:
+            st.markdown(f"**{icon} {sev}**")
+        with col2:
+            st.progress(pct if pct > 0 else 0.0)
+        with col3:
+            st.markdown(f"**{count}**")
 
 
 # =============================================================================

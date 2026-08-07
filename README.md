@@ -131,6 +131,12 @@ pytest tests/ -v
 - Statistical summary table (mean, std, min, max)
 - Raw data preview
 
+### UI Features
+- 🌙 **Dark / Light Mode** toggle in sidebar
+- 📡 **Activity Monitor** — real-time log of pipeline actions in the sidebar
+- 🔗 **DMN Solutions branding** — clickable logo links to [dmnsolutions.com.au](https://www.dmnsolutions.com.au/services)
+- ⚠️ **Error reporting** — full tracebacks shown on failure with downloadable logs
+
 ---
 
 ## 🤖 Agents

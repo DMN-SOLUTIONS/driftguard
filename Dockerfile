@@ -54,6 +54,7 @@ WORKDIR /app
 # Copy application code
 COPY --chown=driftguard:driftguard driftguard/ ./driftguard/
 COPY --chown=driftguard:driftguard dashboard/ ./dashboard/
+COPY --chown=driftguard:driftguard assets/ ./assets/
 COPY --chown=driftguard:driftguard run_demo.py ./
 COPY --chown=driftguard:driftguard pyproject.toml ./
 
