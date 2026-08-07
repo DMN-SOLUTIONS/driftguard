@@ -1,0 +1,67 @@
+# =============================================================================
+# DriftGuard Docker Compose
+# Services: dashboard (Streamlit), api (FastAPI)
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Streamlit Dashboard
+  # ---------------------------------------------------------------------------
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: driftguard-dashboard
+    ports:
+      - "8501:8501"
+    environment:
+      - SERVICE_TYPE=dashboard
+    env_file:
+      - .env
+    volumes:
+      - ../input-data:/app/input-data:ro
+    networks:
+      - driftguard-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+    depends_on:
+      api:
+        condition: service_started
+
+  # ---------------------------------------------------------------------------
+  # FastAPI Backend
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: driftguard-api
+    ports:
+      - "8000:8000"
+    environment:
+      - SERVICE_TYPE=api
+    env_file:
+      - .env
+    volumes:
+      - ../input-data:/app/input-data:ro
+    networks:
+      - driftguard-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  driftguard-net:
+    driver: bridge

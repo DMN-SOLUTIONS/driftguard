@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0F172A"/>
+      <stop offset="50%" style="stop-color:#1E293B"/>
+      <stop offset="100%" style="stop-color:#0F172A"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#0EA5E9"/>
+      <stop offset="100%" style="stop-color:#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#0EA5E9;stop-opacity:0.3"/>
+      <stop offset="50%" style="stop-color:#0EA5E9;stop-opacity:0.6"/>
+      <stop offset="100%" style="stop-color:#0EA5E9;stop-opacity:0.3"/>
+    </linearGradient>
+    <filter id="blur1">
+      <feGaussianBlur stdDeviation="40"/>
+    </filter>
+    <filter id="blur2">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="400" fill="url(#bg)"/>
+
+  <!-- Background glow effects -->
+  <circle cx="200" cy="200" r="150" fill="#0EA5E9" opacity="0.05" filter="url(#blur1)"/>
+  <circle cx="1000" cy="150" r="120" fill="#F59E0B" opacity="0.04" filter="url(#blur1)"/>
+  <circle cx="600" cy="350" r="100" fill="#10B981" opacity="0.04" filter="url(#blur1)"/>
+
+  <!-- Grid pattern (subtle) -->
+  <g opacity="0.03" stroke="#94A3B8" stroke-width="0.5">
+    <line x1="0" y1="50" x2="1200" y2="50"/>
+    <line x1="0" y1="100" x2="1200" y2="100"/>
+    <line x1="0" y1="150" x2="1200" y2="150"/>
+    <line x1="0" y1="200" x2="1200" y2="200"/>
+    <line x1="0" y1="250" x2="1200" y2="250"/>
+    <line x1="0" y1="300" x2="1200" y2="300"/>
+    <line x1="0" y1="350" x2="1200" y2="350"/>
+    <line x1="100" y1="0" x2="100" y2="400"/>
+    <line x1="200" y1="0" x2="200" y2="400"/>
+    <line x1="300" y1="0" x2="300" y2="400"/>
+    <line x1="400" y1="0" x2="400" y2="400"/>
+    <line x1="500" y1="0" x2="500" y2="400"/>
+    <line x1="600" y1="0" x2="600" y2="400"/>
+    <line x1="700" y1="0" x2="700" y2="400"/>
+    <line x1="800" y1="0" x2="800" y2="400"/>
+    <line x1="900" y1="0" x2="900" y2="400"/>
+    <line x1="1000" y1="0" x2="1000" y2="400"/>
+    <line x1="1100" y1="0" x2="1100" y2="400"/>
+  </g>
+
+  <!-- Simulated sensor waveform -->
+  <g opacity="0.15">
+    <path d="M0 250 Q50 245 100 248 Q150 252 200 240 Q250 228 300 235 Q350 242 400 220 Q450 198 500 210 Q550 222 600 195 Q650 168 700 180 Q750 192 800 175 Q850 158 900 170 Q950 182 1000 165 Q1050 148 1100 160 Q1150 172 1200 155" stroke="#0EA5E9" stroke-width="2" fill="none"/>
+    <path d="M0 270 Q50 268 100 272 Q150 276 200 270 Q250 264 300 268 Q350 272 400 260 Q450 248 500 255 Q550 262 600 250 Q650 238 700 245 Q750 252 800 240 Q850 228 900 235 Q950 242 1000 230 Q1050 218 1100 225 Q1150 232 1200 220" stroke="#10B981" stroke-width="1.5" fill="none"/>
+    <path d="M0 290 Q50 288 100 292 Q150 296 200 288 Q250 280 300 285 Q350 290 400 275 Q450 260 500 270 Q550 280 600 265 Q650 250 700 260 Q750 270 800 255 Q850 240 900 250 Q950 260 1000 245 Q1050 230 1100 240 Q1150 250 1200 235" stroke="#F59E0B" stroke-width="1" fill="none"/>
+  </g>
+
+  <!-- Anomaly detection highlight -->
+  <rect x="430" y="180" width="140" height="100" rx="4" fill="#EF4444" opacity="0.08" stroke="#EF4444" stroke-width="1" stroke-opacity="0.3" stroke-dasharray="4"/>
+  <circle cx="500" cy="210" r="4" fill="#EF4444" opacity="0.7">
+    <animate attributeName="r" values="4;7;4" dur="2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0.7;1;0.7" dur="2s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Shield Icon -->
+  <g transform="translate(480, 60)">
+    <path d="M120 0 L240 45 L240 135 C240 200 180 250 120 270 C60 250 0 200 0 135 L0 45 Z" fill="url(#accent)" opacity="0.15" stroke="url(#accent)" stroke-width="2"/>
+    <path d="M120 30 L210 65 L210 135 C210 185 165 220 120 235 C75 220 30 185 30 135 L30 65 Z" fill="none" stroke="url(#accent)" stroke-width="1.5" opacity="0.5"/>
+    <!-- Checkmark inside shield -->
+    <path d="M80 135 L110 165 L165 105" stroke="#0EA5E9" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.9"/>
+  </g>
+
+  <!-- Title -->
+  <text x="600" y="185" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="56" font-weight="800" fill="url(#accent)">DriftGuard</text>
+
+  <!-- Subtitle -->
+  <text x="600" y="225" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="18" fill="#94A3B8" font-weight="400">Agentic Anomaly Detection for Oil &amp; Gas Operations</text>
+
+  <!-- Agent badges -->
+  <g transform="translate(250, 270)">
+    <!-- Sentinel -->
+    <rect x="0" y="0" width="130" height="32" rx="16" fill="#0EA5E9" opacity="0.1" stroke="#0EA5E9" stroke-width="1" stroke-opacity="0.4"/>
+    <text x="65" y="21" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#0EA5E9" font-weight="600">🔍 Sentinel</text>
+
+    <!-- Diagnostician -->
+    <rect x="150" y="0" width="155" height="32" rx="16" fill="#10B981" opacity="0.1" stroke="#10B981" stroke-width="1" stroke-opacity="0.4"/>
+    <text x="227" y="21" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#10B981" font-weight="600">🩺 Diagnostician</text>
+
+    <!-- Prescriptor -->
+    <rect x="325" y="0" width="140" height="32" rx="16" fill="#F59E0B" opacity="0.1" stroke="#F59E0B" stroke-width="1" stroke-opacity="0.4"/>
+    <text x="395" y="21" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#F59E0B" font-weight="600">💊 Prescriptor</text>
+
+    <!-- Compliance -->
+    <rect x="485" y="0" width="140" height="32" rx="16" fill="#8B5CF6" opacity="0.1" stroke="#8B5CF6" stroke-width="1" stroke-opacity="0.4"/>
+    <text x="555" y="21" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#8B5CF6" font-weight="600">📋 Compliance</text>
+  </g>
+
+  <!-- Bottom tech badges -->
+  <g transform="translate(330, 330)">
+    <rect x="0" y="0" width="80" height="24" rx="4" fill="#334155"/>
+    <text x="40" y="16" text-anchor="middle" font-family="monospace" font-size="10" fill="#CBD5E1">Python</text>
+
+    <rect x="90" y="0" width="80" height="24" rx="4" fill="#334155"/>
+    <text x="130" y="16" text-anchor="middle" font-family="monospace" font-size="10" fill="#CBD5E1">FastAPI</text>
+
+    <rect x="180" y="0" width="80" height="24" rx="4" fill="#334155"/>
+    <text x="220" y="16" text-anchor="middle" font-family="monospace" font-size="10" fill="#CBD5E1">sklearn</text>
+
+    <rect x="270" y="0" width="90" height="24" rx="4" fill="#334155"/>
+    <text x="315" y="16" text-anchor="middle" font-family="monospace" font-size="10" fill="#CBD5E1">Streamlit</text>
+
+    <rect x="370" y="0" width="80" height="24" rx="4" fill="#334155"/>
+    <text x="410" y="16" text-anchor="middle" font-family="monospace" font-size="10" fill="#CBD5E1">Docker</text>
+
+    <rect x="460" y="0" width="80" height="24" rx="4" fill="#334155"/>
+    <text x="500" y="16" text-anchor="middle" font-family="monospace" font-size="10" fill="#CBD5E1">3W Data</text>
+  </g>
+
+  <!-- Border glow at top -->
+  <rect x="0" y="0" width="1200" height="3" fill="url(#accent)"/>
+</svg>
