@@ -1,13 +1,13 @@
 # =============================================================================
 # DriftGuard Dockerfile
 # Multi-stage build for production-ready containerization
-# Base: python:3.11-slim (avoids numpy/pandas segfault issues on 3.13)
+# Base: python:3.12-slim (avoids numpy/pandas segfault issues on 3.13)
 # =============================================================================
 
 # ---------------------------------------------------------------------------
 # Stage 1: Builder - install dependencies
 # ---------------------------------------------------------------------------
-FROM python:3.11-slim AS builder
+FROM python:3.12-slim AS builder
 
 # Install build dependencies required for scikit-learn compilation
 RUN apt-get update && \
@@ -32,7 +32,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # ---------------------------------------------------------------------------
 # Stage 2: Runtime - lean production image
 # ---------------------------------------------------------------------------
-FROM python:3.11-slim AS runtime
+FROM python:3.12-slim AS runtime
 
 # Install minimal runtime dependencies
 RUN apt-get update && \

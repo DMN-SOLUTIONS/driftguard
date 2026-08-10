@@ -16,14 +16,15 @@ services:
       - "8501:8501"
     environment:
       - SERVICE_TYPE=dashboard
-      - DRIFTGUARD_LOG_LEVEL=WARNING
+      - DRIFTGUARD_LOG_LEVEL=CRITICAL
+      - DRIFTGUARD_API_URL=http://driftguard-api:8000
     env_file:
       - .env
     volumes:
       - ../input-data:/app/input-data:ro
     networks:
       - driftguard-net
-    restart: always
+    
     depends_on:
       api:
         condition: service_started

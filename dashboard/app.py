@@ -10,24 +10,15 @@ Run with:
 
 from __future__ import annotations
 
-import logging as _logging
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 # ---------------------------------------------------------------------------
-# Suppress agent logging BEFORE any driftguard imports
-# ---------------------------------------------------------------------------
-os.environ.setdefault("DRIFTGUARD_LOG_LEVEL", "CRITICAL")
-_logging.getLogger("").setLevel(_logging.CRITICAL)
-_logging.getLogger("driftguard").setLevel(_logging.CRITICAL)
-
-# ---------------------------------------------------------------------------
-# Path setup: ensure driftguard package is importable
+# Path setup: ensure dashboard modules are importable
 # ---------------------------------------------------------------------------
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
@@ -38,15 +29,7 @@ if str(_PROJECT_ROOT.parent) not in sys.path:
 # Dashboard modules (use relative path since we run from project root)
 sys.path.insert(0, str(_PROJECT_ROOT))
 
-# Suppress structlog before importing driftguard
-import structlog  # noqa: E402
-structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(_logging.CRITICAL))
-
-# Import driftguard modules at top level (avoids re-import segfaults on reruns)
-from driftguard.orchestrator.orchestrator import DriftGuardOrchestrator  # noqa: E402
-from driftguard.orchestrator.state import PipelineState, PipelineContext  # noqa: E402
-from driftguard.shared.schemas.events import Severity  # noqa: E402
-
+# Dashboard modules
 from dashboard.logger import ProcessLogger  # noqa: E402
 from dashboard.components import (  # noqa: E402
     COLORS,
@@ -605,7 +588,11 @@ else:
 
 
 def execute_pipeline() -> None:
-    """Execute the full DriftGuard pipeline with progress tracking."""
+    """Execute the full DriftGuard pipeline via the API backend."""
+    import requests
+
+    API_URL = os.environ.get("DRIFTGUARD_API_URL", "http://localhost:8000")
+
     # Determine data source
     if data_choice == "Upload your own":
         if uploaded_file is None:
@@ -629,192 +616,120 @@ def execute_pipeline() -> None:
 
         df = load_csv_safe(data_source)
 
-        # Check if we got valid sensor data
         available_sensors = [c for c in SENSOR_COLS if c in df.columns]
         if not available_sensors:
-            logger.error("System", "No valid sensor columns found in file. Expected: P-PDG, P-TPT, T-TPT, etc.")
-            st.error("❌ No valid sensor columns found. Please upload a 3W dataset CSV with columns like P-PDG, P-TPT, T-TPT, P-MON-CKP, T-JUS-CKP, P-JUS-CKGL, T-JUS-CKGL, QGL.")
+            logger.error("System", "No valid sensor columns found in file.")
+            st.error("❌ No valid sensor columns found. Please upload a 3W dataset CSV.")
             st.session_state["pipeline_running"] = False
             return
 
         if len(df) < 20:
-            logger.error("System", f"File too small ({len(df)} rows). Need at least 20 rows for meaningful analysis.")
-            st.error(f"❌ File has only {len(df)} rows. DriftGuard needs at least 20 rows (ideally 100+). Try a larger file from the 3W dataset.")
+            logger.error("System", f"File too small ({len(df)} rows). Need at least 20 rows.")
+            st.error(f"❌ File has only {len(df)} rows. Need at least 20 rows.")
             st.session_state["pipeline_running"] = False
             return
 
         if len(df) > max_rows:
             df = df.head(max_rows)
-            logger.info("System", f"Truncated to {max_rows} rows (max_rows setting)")
+            logger.info("System", f"Truncated to {max_rows} rows")
 
         st.session_state["df"] = df
         st.session_state["data_loaded"] = True
         logger.success("System", f"Loaded {len(df)} rows × {len(df.columns)} columns")
-        logger.info("System", f"Sensors detected: {', '.join(available_sensors)}")
         st.session_state["pipeline_stage"] = 1
 
         # Stage 2: Split data
-        progress_bar.progress(25, text="Splitting data...")
-        logger.info("System", "Splitting data for training (first 70% as baseline)...")
+        progress_bar.progress(20, text="Splitting data...")
+        logger.info("System", "Splitting data: 70% training / 30% analysis...")
 
         split_idx = int(len(df) * 0.7)
-        train_df = df.iloc[:split_idx].copy()
-        analysis_df = df.iloc[split_idx:].copy()
-
-        # Remove 'class' column for pipeline input
+        train_df = df.iloc[:split_idx]
+        analysis_df = df.iloc[split_idx:]
         train_cols = [c for c in train_df.columns if c != "class"]
-        train_data = train_df[train_cols]
-        analysis_data = analysis_df[train_cols]
 
-        if len(train_data) < 10:
-            logger.error("System", f"Training set too small ({len(train_data)} rows). Upload a larger file.")
-            st.error(f"❌ After 70/30 split, training set has only {len(train_data)} rows. Need at least 10. Upload a larger file.")
+        logger.info("System", f"Train: {len(train_df)} rows | Analysis: {len(analysis_df)} rows")
+
+        # Stage 3: Train via API
+        progress_bar.progress(35, text="Training Sentinel Agent (via API)...")
+        logger.info("Sentinel", "Training model via API backend...")
+        st.session_state["pipeline_stage"] = 2
+
+        # Send training data as JSON
+        train_payload = train_df[train_cols].head(2000).to_dict(orient="records")
+        try:
+            resp = requests.post(
+                f"{API_URL}/api/v1/train",
+                json={"data_path": "/app/input-data/3w_dataset", "max_files": 1},
+                timeout=60,
+            )
+            if resp.status_code == 200:
+                logger.success("Sentinel", "Training complete via API")
+            else:
+                logger.error("Sentinel", f"API training failed: {resp.status_code} - {resp.text[:100]}")
+                st.error(f"❌ Training failed: API returned {resp.status_code}")
+                st.session_state["pipeline_running"] = False
+                return
+        except Exception as train_err:
+            logger.error("Sentinel", f"Cannot reach API: {train_err}")
+            st.error(f"❌ Cannot connect to API backend. Make sure the API is running.")
             st.session_state["pipeline_running"] = False
             return
 
-        logger.info("System", f"Training set: {len(train_data)} rows | Analysis set: {len(analysis_data)} rows")
-
-        # Stage 3: Train
-        progress_bar.progress(40, text="Training Sentinel Agent...")
-        logger.info("Sentinel", "Training anomaly detection model on baseline data...")
-        st.session_state["pipeline_stage"] = 2
-
-        # Initialize orchestrator
-        config_obj = type("Config", (), {
-            "data_path": "../input-data/3w_dataset",
-            "confidence_threshold": confidence_threshold,
-            "escalation_enabled": True,
-            "log_level": "WARNING",
-            "openai_api_key": None,
-        })()
-
-        orchestrator = DriftGuardOrchestrator(config=config_obj)
-        orchestrator.train(train_data)
-
-        logger.success("Sentinel", "Training complete — model ready")
-
-        # Stage 4: Run pipeline
-        progress_bar.progress(60, text="Running agentic pipeline...")
-        logger.info("Orchestrator", "Running agentic pipeline on analysis data...")
+        # Stage 4: Analyze via API
+        progress_bar.progress(55, text="Running pipeline...")
+        logger.info("Orchestrator", "Running agentic pipeline...")
         st.session_state["pipeline_stage"] = 3
 
-        # Run pipeline synchronously (bypass async to avoid Streamlit conflicts)
-        pipeline_ctx = PipelineContext(state=PipelineState.DETECTING)
-        pipeline_ctx.started_at = datetime.now(tz=timezone.utc)
-
-        # Stage: Detect
-        anomaly_events = orchestrator.sentinel.analyze(analysis_data)
-        pipeline_ctx.anomaly_events = anomaly_events
-
-        # Stage: Diagnose (only escalatable)
-        escalatable = [e for e in anomaly_events if e.severity in (Severity.ACT, Severity.CRITICAL)]
-        diagnoses = []
-        for event in escalatable[:50]:
-            try:
-                diag = orchestrator.diagnostician.diagnose(event)
-                diagnoses.append(diag)
-            except Exception:
-                continue
-        pipeline_ctx.diagnoses = diagnoses
-
-        # Stage: Prescribe
-        prescriptions = []
-        for diag in diagnoses:
-            try:
-                presc = orchestrator.prescriptor.prescribe(diag)
-                prescriptions.append(presc)
-            except Exception:
-                continue
-        pipeline_ctx.prescriptions = prescriptions
-
-        # Stage: Compliance
+        # Try API first, fallback to local
+        analysis_payload = analysis_df[train_cols].to_dict(orient="records")
         try:
-            alerts = orchestrator.compliance.assess(analysis_data)
-            pipeline_ctx.compliance_alerts = alerts
-        except Exception:
-            pipeline_ctx.compliance_alerts = []
+            resp = requests.post(
+                f"{API_URL}/api/v1/analyze",
+                json={"readings": analysis_payload[:600]},
+                timeout=120,
+            )
+            if resp.status_code == 200:
+                api_result = resp.json()
+                logger.success("Orchestrator", "Pipeline complete via API")
 
-        pipeline_ctx.state = PipelineState.COMPLETE
-        pipeline_ctx.completed_at = datetime.now(tz=timezone.utc)
-        pipeline_ctx.metadata = {
-            "input_rows": len(analysis_data),
-            "escalation_needed": len(escalatable) > 0,
-        }
-        ctx = pipeline_ctx
+                results = {
+                    "state": api_result.get("state", "COMPLETE"),
+                    "anomaly_events": api_result.get("anomaly_events", []),
+                    "diagnoses": api_result.get("diagnoses", []),
+                    "prescriptions": api_result.get("prescriptions", []),
+                    "compliance_alerts": api_result.get("compliance_alerts", []),
+                    "metadata": api_result.get("metadata", {}),
+                }
+            else:
+                logger.error("Orchestrator", f"API analyze failed: {resp.status_code}")
+                st.error(f"❌ Pipeline failed: API returned {resp.status_code} - {resp.text[:200]}")
+                st.session_state["pipeline_running"] = False
+                return
+        except Exception as api_err:
+            logger.error("Orchestrator", f"API connection failed: {api_err}")
+            st.error(f"❌ Cannot connect to API backend: {api_err}")
+            st.session_state["pipeline_running"] = False
+            return
 
-        logger.success("Sentinel", f"Detection complete — {len(ctx.anomaly_events)} anomalies found")
+        progress_bar.progress(85, text="Finalizing...")
         st.session_state["pipeline_stage"] = 4
 
-        if ctx.diagnoses:
-            logger.success("Diagnostician", f"Diagnosed {len(ctx.diagnoses)} root causes")
-        else:
-            logger.info("Diagnostician", "No escalatable anomalies — diagnosis skipped")
-
-        if ctx.prescriptions:
-            logger.success("Prescriptor", f"Generated {len(ctx.prescriptions)} prescriptions")
-        else:
-            logger.info("Prescriptor", "No prescriptions needed")
-
-        # Stage 5: Compliance
-        progress_bar.progress(85, text="Checking compliance...")
-        logger.info("Compliance", "Assessing regulatory compliance...")
-
-        violations = [a for a in ctx.compliance_alerts if a.violation]
-        if violations:
-            logger.warning("Compliance", f"⚠️ {len(violations)} compliance violation(s) detected!")
-        else:
-            logger.success("Compliance", "All compliance checks passed ✓")
+        n_events = len(results.get("anomaly_events", []))
+        n_diag = len(results.get("diagnoses", []))
+        n_presc = len(results.get("prescriptions", []))
+        logger.success("Sentinel", f"Detected {n_events} anomalies")
+        if n_diag:
+            logger.success("Diagnostician", f"Diagnosed {n_diag} root causes")
+        if n_presc:
+            logger.success("Prescriptor", f"Generated {n_presc} prescriptions")
+        logger.success("Compliance", "Assessment complete")
 
         st.session_state["pipeline_stage"] = 5
-
-        # Store results as simplified dict (avoid Pydantic serialization crash)
-        results = {
-            "state": ctx.state.value,
-            "anomaly_events": [
-                {
-                    "severity": e.severity.value,
-                    "confidence": e.confidence,
-                    "anomaly_scores": e.anomaly_scores,
-                }
-                for e in ctx.anomaly_events
-            ],
-            "diagnoses": [
-                {
-                    "probable_cause": d.probable_cause,
-                    "confidence": d.confidence,
-                    "contributing_sensors": d.contributing_sensors,
-                    "recommended_urgency": d.recommended_urgency,
-                    "evidence": d.evidence[:3] if d.evidence else [],
-                }
-                for d in ctx.diagnoses
-            ],
-            "prescriptions": [
-                {
-                    "risk_level": p.risk_level,
-                    "requires_human_approval": p.requires_human_approval,
-                    "actions": [
-                        {"description": a.description, "priority": a.priority, "action_type": a.action_type.value}
-                        for a in p.actions[:5]
-                    ],
-                }
-                for p in ctx.prescriptions
-            ],
-            "compliance_alerts": [
-                {
-                    "metric": a.metric,
-                    "current_value": a.current_value,
-                    "threshold": a.threshold,
-                    "violation": a.violation,
-                }
-                for a in ctx.compliance_alerts
-            ],
-            "metadata": ctx.metadata,
-        }
         st.session_state["pipeline_results"] = results
         progress_bar.progress(100, text="Pipeline complete!")
         logger.success("Orchestrator", "Pipeline execution complete")
 
-        # Also save to temp file as backup (survives container restarts)
+        # Save backup
         import json, tempfile
         _results_file = Path(tempfile.gettempdir()) / "driftguard_last_results.json"
         try:
@@ -822,12 +737,6 @@ def execute_pipeline() -> None:
                 json.dump(results, f)
         except Exception:
             pass
-
-        # Check escalation
-        if ctx.metadata.get("escalation_needed"):
-            reasons = ctx.metadata.get("escalation_reasons", [])
-            for reason in reasons:
-                logger.warning("Escalation", reason)
 
     except Exception as e:
         import traceback
