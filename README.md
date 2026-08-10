@@ -74,6 +74,16 @@ Oil and gas operations generate **thousands of sensor alerts daily**. In 2026, t
 
 ## ⚡ Quick Start
 
+### See It In Action
+
+<p align="center">
+  <video src="https://github.com/DMN-SOLUTIONS/driftguard/raw/main/assets/demo.mp4" width="100%" controls autoplay muted loop>
+    Your browser does not support the video tag. <a href="assets/demo.mp4">Download the demo video</a>.
+  </video>
+</p>
+
+<p align="center"><em>DriftGuard pipeline: upload data → auto-detect → diagnose → prescribe → comply</em></p>
+
 ### Docker (Recommended)
 
 ```bash
