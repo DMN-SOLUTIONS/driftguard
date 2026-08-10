@@ -320,7 +320,7 @@ We welcome contributions! Whether you're adding new ML models, cloud deployments
 
 ## 🙏 Acknowledgments
 
-This project builds upon the foundational work of the [Industrial Time-Series Anomaly Detection for Oil Wells](https://github.com/g-hi/industrial-time-series-anomaly-detection-3w) project, which demonstrated how machine learning can support predictive monitoring using the Petrobras 3W dataset with supervised classification, feature engineering, and dashboard-based monitoring.
+This project builds upon the foundational work of **Suleman Mohammed** and his [Industrial Time-Series Anomaly Detection for Oil Wells](https://github.com/g-hi/industrial-time-series-anomaly-detection-3w) project, which demonstrated how machine learning can support predictive monitoring using the Petrobras 3W dataset with supervised classification, feature engineering, and dashboard-based monitoring.
 
 DriftGuard extends this concept into a fully **agentic architecture** — moving beyond detection into autonomous diagnosis, prescription, and compliance monitoring. While the original project answers *"Is this reading abnormal?"*, DriftGuard answers *"Why is it abnormal, what should we do about it, and are we still compliant?"*
 
