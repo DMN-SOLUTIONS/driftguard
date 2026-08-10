@@ -23,6 +23,7 @@ services:
       - ../input-data:/app/input-data:ro
     networks:
       - driftguard-net
+    restart: always
     depends_on:
       api:
         condition: service_started

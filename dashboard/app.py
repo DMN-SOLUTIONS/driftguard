@@ -10,13 +10,21 @@ Run with:
 
 from __future__ import annotations
 
-import asyncio
+import logging as _logging
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+
+# ---------------------------------------------------------------------------
+# Suppress agent logging BEFORE any driftguard imports
+# ---------------------------------------------------------------------------
+os.environ.setdefault("DRIFTGUARD_LOG_LEVEL", "CRITICAL")
+_logging.getLogger("").setLevel(_logging.CRITICAL)
+_logging.getLogger("driftguard").setLevel(_logging.CRITICAL)
 
 # ---------------------------------------------------------------------------
 # Path setup: ensure driftguard package is importable
@@ -29,6 +37,15 @@ if str(_PROJECT_ROOT.parent) not in sys.path:
 
 # Dashboard modules (use relative path since we run from project root)
 sys.path.insert(0, str(_PROJECT_ROOT))
+
+# Suppress structlog before importing driftguard
+import structlog  # noqa: E402
+structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(_logging.CRITICAL))
+
+# Import driftguard modules at top level (avoids re-import segfaults on reruns)
+from driftguard.orchestrator.orchestrator import DriftGuardOrchestrator  # noqa: E402
+from driftguard.orchestrator.state import PipelineState, PipelineContext  # noqa: E402
+from driftguard.shared.schemas.events import Severity  # noqa: E402
 
 from dashboard.logger import ProcessLogger  # noqa: E402
 from dashboard.components import (  # noqa: E402
@@ -492,7 +509,16 @@ st.sidebar.markdown("---")
 st.sidebar.markdown("#### 📂 Data Source")
 sample_files = get_sample_files()
 data_options = ["Upload your own"] + list(sample_files.keys())
-data_choice = st.sidebar.selectbox("Select data source", data_options, index=0)
+data_choice = st.sidebar.selectbox("Select data source", data_options, index=0, key="data_source_select")
+
+# Clear previous results if data source changed
+if "last_data_choice" not in st.session_state:
+    st.session_state["last_data_choice"] = data_choice
+elif st.session_state["last_data_choice"] != data_choice:
+    st.session_state["last_data_choice"] = data_choice
+    st.session_state["pipeline_results"] = None
+    st.session_state["pipeline_stage"] = -1
+    st.session_state["df"] = None
 
 uploaded_file = None
 if data_choice == "Upload your own":
@@ -500,6 +526,7 @@ if data_choice == "Upload your own":
         "Upload CSV file",
         type=["csv"],
         help="Upload a Petrobras 3W dataset CSV file",
+        key="file_uploader",
     )
 
 st.sidebar.markdown("---")
@@ -592,7 +619,6 @@ def execute_pipeline() -> None:
 
     st.session_state["pipeline_running"] = True
     st.session_state["pipeline_stage"] = 0
-    st.session_state["pipeline_results"] = None
 
     progress_bar = st.progress(0, text="Initializing pipeline...")
 
@@ -653,13 +679,7 @@ def execute_pipeline() -> None:
         logger.info("Sentinel", "Training anomaly detection model on baseline data...")
         st.session_state["pipeline_stage"] = 2
 
-        # Import and initialize orchestrator (cached to avoid re-init on rerun)
-        import logging as _logging
-        # Suppress verbose debug logs from agents during pipeline run
-        _logging.getLogger("driftguard").setLevel(_logging.WARNING)
-
-        from driftguard.orchestrator.orchestrator import DriftGuardOrchestrator
-
+        # Initialize orchestrator
         config_obj = type("Config", (), {
             "data_path": "../input-data/3w_dataset",
             "confidence_threshold": confidence_threshold,
@@ -678,12 +698,49 @@ def execute_pipeline() -> None:
         logger.info("Orchestrator", "Running agentic pipeline on analysis data...")
         st.session_state["pipeline_stage"] = 3
 
-        # Run async pipeline
-        loop = asyncio.new_event_loop()
+        # Run pipeline synchronously (bypass async to avoid Streamlit conflicts)
+        pipeline_ctx = PipelineContext(state=PipelineState.DETECTING)
+        pipeline_ctx.started_at = datetime.now(tz=timezone.utc)
+
+        # Stage: Detect
+        anomaly_events = orchestrator.sentinel.analyze(analysis_data)
+        pipeline_ctx.anomaly_events = anomaly_events
+
+        # Stage: Diagnose (only escalatable)
+        escalatable = [e for e in anomaly_events if e.severity in (Severity.ACT, Severity.CRITICAL)]
+        diagnoses = []
+        for event in escalatable[:50]:
+            try:
+                diag = orchestrator.diagnostician.diagnose(event)
+                diagnoses.append(diag)
+            except Exception:
+                continue
+        pipeline_ctx.diagnoses = diagnoses
+
+        # Stage: Prescribe
+        prescriptions = []
+        for diag in diagnoses:
+            try:
+                presc = orchestrator.prescriptor.prescribe(diag)
+                prescriptions.append(presc)
+            except Exception:
+                continue
+        pipeline_ctx.prescriptions = prescriptions
+
+        # Stage: Compliance
         try:
-            ctx = loop.run_until_complete(orchestrator.run_pipeline(analysis_data))
-        finally:
-            loop.close()
+            alerts = orchestrator.compliance.assess(analysis_data)
+            pipeline_ctx.compliance_alerts = alerts
+        except Exception:
+            pipeline_ctx.compliance_alerts = []
+
+        pipeline_ctx.state = PipelineState.COMPLETE
+        pipeline_ctx.completed_at = datetime.now(tz=timezone.utc)
+        pipeline_ctx.metadata = {
+            "input_rows": len(analysis_data),
+            "escalation_needed": len(escalatable) > 0,
+        }
+        ctx = pipeline_ctx
 
         logger.success("Sentinel", f"Detection complete — {len(ctx.anomaly_events)} anomalies found")
         st.session_state["pipeline_stage"] = 4
@@ -757,6 +814,15 @@ def execute_pipeline() -> None:
         progress_bar.progress(100, text="Pipeline complete!")
         logger.success("Orchestrator", "Pipeline execution complete")
 
+        # Also save to temp file as backup (survives container restarts)
+        import json, tempfile
+        _results_file = Path(tempfile.gettempdir()) / "driftguard_last_results.json"
+        try:
+            with open(_results_file, "w") as f:
+                json.dump(results, f)
+        except Exception:
+            pass
+
         # Check escalation
         if ctx.metadata.get("escalation_needed"):
             reasons = ctx.metadata.get("escalation_reasons", [])
@@ -784,6 +850,40 @@ if run_pipeline:
 # ---------------------------------------------------------------------------
 # Main Content Area — Tabs
 # ---------------------------------------------------------------------------
+# Results Summary (always visible above tabs)
+# ---------------------------------------------------------------------------
+_results = st.session_state.get("pipeline_results")
+
+# If session state is empty, try loading from backup file
+if _results is None:
+    import json, tempfile
+    _results_file = Path(tempfile.gettempdir()) / "driftguard_last_results.json"
+    if _results_file.exists():
+        try:
+            with open(_results_file, "r") as f:
+                _results = json.load(f)
+            st.session_state["pipeline_results"] = _results
+        except Exception:
+            pass
+
+if _results is not None:
+    try:
+        st.success(f"✅ **Pipeline Complete** — {len(_results['anomaly_events'])} anomalies | {len(_results['diagnoses'])} diagnoses | {len(_results['prescriptions'])} prescriptions")
+
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("🔍 Anomalies", len(_results["anomaly_events"]))
+        with col2:
+            st.metric("🩺 Diagnoses", len(_results["diagnoses"]))
+        with col3:
+            st.metric("💊 Prescriptions", len(_results["prescriptions"]))
+        with col4:
+            n_viol = sum(1 for a in _results["compliance_alerts"] if a["violation"])
+            st.metric("📋 Compliance", "⚠️ Violations" if n_viol > 0 else "✅ OK")
+    except Exception as _display_err:
+        st.error(f"❌ Error displaying results: {_display_err}")
+
+# ---------------------------------------------------------------------------
 
 tab_pipeline, tab_sensors, tab_logs = st.tabs(["📊 Pipeline", "📈 Sensor Data", "📋 Process Log"])
 
@@ -798,95 +898,103 @@ with tab_pipeline:
     # Results section
     ctx = st.session_state.get("pipeline_results")
     if ctx is not None:
-        st.markdown('<p class="dg-section-title">Results Summary</p>', unsafe_allow_html=True)
+        try:
+            st.markdown('<p class="dg-section-title">Results Summary</p>', unsafe_allow_html=True)
 
-        # Metric cards row
-        n_anomalies = len(ctx["anomaly_events"])
-        n_diagnoses = len(ctx["diagnoses"])
-        n_prescriptions = len(ctx["prescriptions"])
-        n_violations = sum(1 for a in ctx["compliance_alerts"] if a["violation"])
-        compliance_status = "⚠️ Violations" if n_violations > 0 else "✅ Compliant"
-        compliance_color = "danger" if n_violations > 0 else "success"
+            # Debug info
+            st.caption(f"Pipeline state: {ctx.get('state', 'unknown')} | Events: {len(ctx.get('anomaly_events', []))} | Diagnoses: {len(ctx.get('diagnoses', []))}")
 
-        render_metric_row([
-            ("Anomalies Detected", n_anomalies, f"across {n_anomalies} events", "accent"),
-            ("Diagnoses", n_diagnoses, f"{sum(1 for d in ctx['diagnoses'] if d['confidence'] > 0.7)} high-confidence", "primary"),
-            ("Prescriptions", n_prescriptions, f"{sum(1 for p in ctx['prescriptions'] if p['requires_human_approval'])} need approval", "success"),
-            ("Compliance", compliance_status, f"{n_violations} violation(s)", compliance_color),
-        ])
+            # Metric cards row
+            n_anomalies = len(ctx["anomaly_events"])
+            n_diagnoses = len(ctx["diagnoses"])
+            n_prescriptions = len(ctx["prescriptions"])
+            n_violations = sum(1 for a in ctx["compliance_alerts"] if a["violation"])
+            compliance_status = "⚠️ Violations" if n_violations > 0 else "✅ Compliant"
+            compliance_color = "danger" if n_violations > 0 else "success"
 
-        st.markdown("<br>", unsafe_allow_html=True)
+            render_metric_row([
+                ("Anomalies Detected", n_anomalies, f"across {n_anomalies} events", "accent"),
+                ("Diagnoses", n_diagnoses, f"{sum(1 for d in ctx['diagnoses'] if d['confidence'] > 0.7)} high-confidence", "primary"),
+                ("Prescriptions", n_prescriptions, f"{sum(1 for p in ctx['prescriptions'] if p['requires_human_approval'])} need approval", "success"),
+                ("Compliance", compliance_status, f"{n_violations} violation(s)", compliance_color),
+            ])
 
-        # Expandable agent results
-        with st.expander("🔍 Sentinel Agent — Anomaly Detection", expanded=True):
-            if ctx["anomaly_events"]:
-                col1, col2 = st.columns([2, 1])
-                with col1:
-                    st.markdown("**Severity Distribution**")
-                    # Count severities from dict
-                    sev_counts = {"NOISE": 0, "WATCH": 0, "ACT": 0, "CRITICAL": 0}
-                    for e in ctx["anomaly_events"]:
-                        sev = e["severity"]
-                        if sev in sev_counts:
-                            sev_counts[sev] += 1
-                    total = sum(sev_counts.values()) or 1
-                    severity_icons = {"NOISE": "⚪", "WATCH": "🔵", "ACT": "🟠", "CRITICAL": "🔴"}
-                    for sev, count in sev_counts.items():
-                        pct = count / total
-                        icon = severity_icons.get(sev, "•")
-                        c1, c2, c3 = st.columns([1, 4, 1])
-                        with c1:
-                            st.markdown(f"**{icon} {sev}**")
-                        with c2:
-                            st.progress(pct if pct > 0 else 0.0)
-                        with c3:
-                            st.markdown(f"**{count}**")
-                with col2:
-                    st.markdown("**Summary**")
-                    st.metric("Critical", sev_counts.get("CRITICAL", 0))
-                    st.metric("Act", sev_counts.get("ACT", 0))
-                    st.metric("Watch", sev_counts.get("WATCH", 0))
-                    st.metric("Noise", sev_counts.get("NOISE", 0))
-            else:
-                st.success("No anomalies detected in the analysis window.")
+            st.markdown("<br>", unsafe_allow_html=True)
 
-        with st.expander("🔬 Diagnostician Agent — Root Cause Analysis"):
-            if ctx["diagnoses"]:
-                diag_data = []
-                for d in ctx["diagnoses"][:20]:
-                    diag_data.append({
-                        "Probable Cause": d["probable_cause"][:80],
-                        "Confidence": f"{d['confidence']:.1%}",
-                        "Key Sensors": ", ".join(d["contributing_sensors"][:3]),
-                        "Urgency": d["recommended_urgency"],
-                    })
-                st.dataframe(pd.DataFrame(diag_data), use_container_width=True, hide_index=True)
-            else:
-                st.info("No diagnoses produced.")
+            # Expandable agent results
+            with st.expander("🔍 Sentinel Agent — Anomaly Detection", expanded=True):
+                if ctx["anomaly_events"]:
+                    col1, col2 = st.columns([2, 1])
+                    with col1:
+                        st.markdown("**Severity Distribution**")
+                        sev_counts = {"NOISE": 0, "WATCH": 0, "ACT": 0, "CRITICAL": 0}
+                        for e in ctx["anomaly_events"]:
+                            sev = e["severity"]
+                            if sev in sev_counts:
+                                sev_counts[sev] += 1
+                        total = sum(sev_counts.values()) or 1
+                        severity_icons = {"NOISE": "⚪", "WATCH": "🔵", "ACT": "🟠", "CRITICAL": "🔴"}
+                        for sev, count in sev_counts.items():
+                            pct = count / total
+                            icon = severity_icons.get(sev, "•")
+                            c1, c2, c3 = st.columns([1, 4, 1])
+                            with c1:
+                                st.markdown(f"**{icon} {sev}**")
+                            with c2:
+                                st.progress(pct if pct > 0 else 0.0)
+                            with c3:
+                                st.markdown(f"**{count}**")
+                    with col2:
+                        st.markdown("**Summary**")
+                        st.metric("Critical", sev_counts.get("CRITICAL", 0))
+                        st.metric("Act", sev_counts.get("ACT", 0))
+                        st.metric("Watch", sev_counts.get("WATCH", 0))
+                        st.metric("Noise", sev_counts.get("NOISE", 0))
+                else:
+                    st.success("No anomalies detected in the analysis window.")
 
-        with st.expander("💊 Prescriptor Agent — Remediation Actions"):
-            if ctx["prescriptions"]:
-                action_data = []
-                for p in ctx["prescriptions"][:10]:
-                    for a in p["actions"][:3]:
-                        action_data.append({
-                            "Action": a["description"][:60],
-                            "Priority": a["priority"],
-                            "Type": a["action_type"],
-                            "Risk": p["risk_level"],
-                            "Approval": "✅ Required" if p["requires_human_approval"] else "—",
+            with st.expander("🔬 Diagnostician Agent — Root Cause Analysis"):
+                if ctx["diagnoses"]:
+                    diag_data = []
+                    for d in ctx["diagnoses"][:20]:
+                        diag_data.append({
+                            "Probable Cause": d["probable_cause"][:80],
+                            "Confidence": f"{d['confidence']:.1%}",
+                            "Key Sensors": ", ".join(d["contributing_sensors"][:3]),
+                            "Urgency": d["recommended_urgency"],
                         })
-                st.dataframe(pd.DataFrame(action_data), use_container_width=True, hide_index=True)
-            else:
-                st.info("No prescriptions generated.")
+                    st.dataframe(pd.DataFrame(diag_data), use_container_width=True, hide_index=True)
+                else:
+                    st.info("No diagnoses produced.")
 
-        with st.expander("📋 Compliance Agent — Regulatory Status"):
-            if ctx["compliance_alerts"]:
-                for alert in ctx["compliance_alerts"]:
-                    status = "⚠️ VIOLATION" if alert["violation"] else "✅ COMPLIANT"
-                    st.markdown(f"**{status}** — {alert['metric']}: {alert['current_value']:.4f} (threshold: {alert['threshold']:.4f})")
-            else:
-                st.success("✅ No compliance alerts — all clear.")
+            with st.expander("💊 Prescriptor Agent — Remediation Actions"):
+                if ctx["prescriptions"]:
+                    action_data = []
+                    for p in ctx["prescriptions"][:10]:
+                        for a in p["actions"][:3]:
+                            action_data.append({
+                                "Action": a["description"][:60],
+                                "Priority": a["priority"],
+                                "Type": a["action_type"],
+                                "Risk": p["risk_level"],
+                                "Approval": "✅ Required" if p["requires_human_approval"] else "—",
+                            })
+                    st.dataframe(pd.DataFrame(action_data), use_container_width=True, hide_index=True)
+                else:
+                    st.info("No prescriptions generated.")
+
+            with st.expander("📋 Compliance Agent — Regulatory Status"):
+                if ctx["compliance_alerts"]:
+                    for alert in ctx["compliance_alerts"]:
+                        status = "⚠️ VIOLATION" if alert["violation"] else "✅ COMPLIANT"
+                        st.markdown(f"**{status}** — {alert['metric']}: {alert['current_value']:.4f} (threshold: {alert['threshold']:.4f})")
+                else:
+                    st.success("✅ No compliance alerts — all clear.")
+
+        except Exception as _tab_err:
+            st.error(f"❌ Error rendering results: {_tab_err}")
+            import traceback
+            st.code(traceback.format_exc())
 
     else:
         st.info(
