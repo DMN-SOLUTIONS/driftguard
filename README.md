@@ -18,6 +18,11 @@
   <img src="https://img.shields.io/badge/tests-11%20passed-10B981" alt="Tests"/>
   <img src="https://img.shields.io/badge/agents-4%20active-0EA5E9" alt="Agents"/>
   <img src="https://img.shields.io/badge/coverage-Sentinel%20%7C%20Diagnostician%20%7C%20Prescriptor%20%7C%20Compliance-F59E0B" alt="Coverage"/>
+  <br/>
+  <img src="https://img.shields.io/github/last-commit/DMN-SOLUTIONS/driftguard" alt="Last Commit"/>
+  <img src="https://img.shields.io/github/issues/DMN-SOLUTIONS/driftguard" alt="Issues"/>
+  <img src="https://img.shields.io/github/contributors/DMN-SOLUTIONS/driftguard" alt="Contributors"/>
+  <img src="https://img.shields.io/github/stars/DMN-SOLUTIONS/driftguard?style=social" alt="Stars"/>
 </p>
 
 ---
@@ -292,6 +297,14 @@ driftguard/
 - [ ] Multi-well orchestration (fleet-level anomaly correlation)
 - [ ] Grafana/Prometheus metrics export
 - [ ] Kubernetes deployment manifests
+
+---
+
+## 🤝 Contributing
+
+We welcome contributions! Whether you're adding new ML models, cloud deployments, integrations, or documentation — check our [Contributing Guide](CONTRIBUTING.md) to get started.
+
+**Looking for a place to start?** Browse issues labeled [`good first issue`](https://github.com/DMN-SOLUTIONS/driftguard/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/DMN-SOLUTIONS/driftguard/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 
 ---
 
