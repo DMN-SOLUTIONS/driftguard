@@ -29,6 +29,9 @@
 
 ## 🎯 Why DriftGuard?
 
+For opt-in, read-only MQTT and OPC UA sensor ingestion, see the
+[industrial ingestion guide](docs/industrial-ingestion.md).
+
 Oil and gas operations generate **thousands of sensor alerts daily**. In 2026, the industry faces three compounding challenges:
 
 | Challenge | Impact | DriftGuard Solution |
